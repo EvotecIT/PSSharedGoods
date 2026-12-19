@@ -42,18 +42,20 @@ Build-Module -ModuleName 'PSSharedGoods' {
     #New-ConfigurationModule -Type ExternalModule -Name 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management','Microsoft.PowerShell.Security'
     New-ConfigurationModule -Type ApprovedModule -Name 'PSWriteColor', 'Connectimo', 'PSUnifi', 'PSWebToolbox', 'PSMyPassword'
 
-    # These inputs come from runtime configuration or caller-provided modules.
-    New-ConfigurationModuleSkip -ExternalCommandCallback @(
-        'Start-InternalFunction:Import-Module $Module'
-        'Start-InternalFunction:InternalModule'
-        'Get-ModulesAvailability:Get-Module $Name'
-        'Get-ModulesAvailability:Get-Module -ListAvailable'
-        'Get-ModulesAvailability:Import-Module $Name'
-        'Initialize-ModulePortable:Import-Module $_'
-        'Invoke-CommandCustom:ScriptBlockParams.Create'
-        'Invoke-CommandCustom:ps.Invoke'
-        'Get-DataInformation:Content'
-    )
+    if ($ConfigurationGateMode -ne 'Manifest') {
+        # These inputs come from runtime configuration or caller-provided modules.
+        New-ConfigurationModuleSkip -ExternalCommandCallback @(
+            'Start-InternalFunction:Import-Module $Module'
+            'Start-InternalFunction:InternalModule'
+            'Get-ModulesAvailability:Get-Module $Name'
+            'Get-ModulesAvailability:Get-Module -ListAvailable'
+            'Get-ModulesAvailability:Import-Module $Name'
+            'Initialize-ModulePortable:Import-Module $_'
+            'Invoke-CommandCustom:ScriptBlockParams.Create'
+            'Invoke-CommandCustom:ps.Invoke'
+            'Get-DataInformation:Content'
+        )
+    }
 
     New-ConfigurationModuleSkip -IgnoreModuleName @(
         # this are builtin into PowerShell, so not critical
