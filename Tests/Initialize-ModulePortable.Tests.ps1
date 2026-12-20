@@ -17,6 +17,15 @@ Describe 'Initialize-ModulePortable' {
         Mock Save-Module -ModuleName PSSharedGoods {}
     }
 
+    It 'imports the resolved manifests in dependency order using full paths' {
+        $script:ImportedPaths = [System.Collections.Generic.List[string]]::new()
+        Mock Import-Module -ModuleName PSSharedGoods { $script:ImportedPaths.Add([string] $Name) }
+        Initialize-ModulePortable -Name Primary -Path $PortablePath -Import
+        $script:ImportedPaths.Count | Should -Be 2
+        $script:ImportedPaths[0] | Should -Be (Join-Path $DependencyV2 'Dependency.psd1')
+        $script:ImportedPaths[1] | Should -Be (Join-Path $PrimaryV1 'Primary.psd1')
+    }
+
     It 'generates a path-safe loader with one latest manifest per module' {
         $PathWithTrailingSeparator = $PortablePath + [System.IO.Path]::DirectorySeparatorChar
 

@@ -121,15 +121,9 @@
         $Content | Set-Content -LiteralPath (Join-Path -Path $Path -ChildPath "$Name.ps1") -Force
     }
     if ($Import) {
-        $ListFiles = foreach ($PSD1 in $PSD1Files) {
-            $PSD1
-        }
-        foreach ($_ in $ListFiles) {
-            Import-Module $_ -Verbose:$false -Force
+        foreach ($Manifest in $PSD1Files) {
+            $ImportPath = [System.IO.Path]::GetFullPath($Manifest)
+            Import-Module $ImportPath -Verbose:$false -Force
         }
     }
 }
-
-#Initialize-ModulePortable -Name 'Testimo' -Path $Env:USERPROFILE\Desktop\TestimoPortable -Verbose -Download -Import
-
-#Initialize-ModulePortable -Name 'SqlServer' -Path $Env:USERPROFILE\Desktop\SqlServer -Verbose -Download #-Import
