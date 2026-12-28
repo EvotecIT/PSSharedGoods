@@ -156,60 +156,17 @@ function Export-RunPackage {
     $BareHash = [regex]::new('(?:(?<![0-9A-Fa-f])|\\u[0-9A-Fa-f]{4}|\\[bf])[0-9A-Fa-f]{32}(?![0-9A-Fa-f])', [System.Text.RegularExpressions.RegexOptions]::CultureInvariant)
     $BareHashText = 'a 32-character hexadecimal value, which can be a password hash. Write a GUID with hyphens, and never export a hash'
 
-    # The helpers are script blocks, so the function stays complete when a build copies it into another module.
-    $CheckText = {
-        param([string] $What, [string] $Value, [int] $Limit, [switch] $Required, [switch] $SingleLine)
-        if ([string]::IsNullOrWhiteSpace($Value)) {
-            if ($Required) { throw "Export-RunPackage - $What is empty." }
-            return
-        }
-        if ($Value.Length -gt $Limit) { throw "Export-RunPackage - $What has $($Value.Length) characters. The limit is $Limit." }
-        if ($SingleLine -and $Value -match '[\x00-\x1F\x7F-\x9F]') { throw "Export-RunPackage - $What must be a single line of text." }
-    }
-    $CheckMembers = {
-        param([string] $What, [object] $Item, [string[]] $Allowed)
-        $Names = if ($Item -is [System.Collections.IDictionary]) { $Item.PSBase.Keys } else { $Item.PSObject.Properties.Name }
-        foreach ($Name in $Names) {
-            if ($Name -notin $Allowed) { throw "Export-RunPackage - $What has an unknown member '$Name'. Known members: $($Allowed -join ', ')." }
-        }
-    }
-    $CheckCount = {
-        param([string] $What, [long] $Count, [long] $Limit)
-        if ($Count -gt $Limit) { throw "Export-RunPackage - $What has $Count entries. The limit is $Limit." }
-    }
-    $ToUtc = {
-        param([DateTime] $Value)
-        $Value.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $Invariant)
-    }
-    $WriteJson = {
-        param([string] $FileName, [object] $Content)
-        $Json = ConvertTo-Json -InputObject $Content -Depth 8 -Compress
-        if ($BareHash.IsMatch($Json)) { throw "Export-RunPackage - $FileName would contain $BareHashText." }
-        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($Staging, $FileName), $Json, $Utf8)
-    }
-    $GetSha256 = {
-        param([string] $FilePath)
-        $Algorithm = [System.Security.Cryptography.SHA256]::Create()
-        $Stream = [System.IO.File]::OpenRead($FilePath)
-        try {
-            [System.BitConverter]::ToString($Algorithm.ComputeHash($Stream)).Replace('-', '').ToLowerInvariant()
-        } finally {
-            $Stream.Dispose()
-            $Algorithm.Dispose()
-        }
-    }
-
     if ($ProviderId -cnotmatch '\A[a-z0-9][a-z0-9-]{0,63}\z') { throw "Export-RunPackage - ProviderId '$ProviderId' may contain only lower-case letters, digits and hyphens." }
     if ($State -ne 'Completed') {
-        & $CheckText 'StateReason' $StateReason 4000 -Required
+        Assert-RunPackageText 'StateReason' $StateReason 4000 -Required
         if ($Figure.Count -or $Finding.Count) { throw "Export-RunPackage - Only a completed run can have figures and findings. The state is $State." }
     }
-    & $CheckText 'StateReason' $StateReason 4000
-    & $CheckText 'ProductVersion' $ProductVersion 512
-    & $CheckText 'Actor' $Actor 512
-    & $CheckText 'ComputerName' $ComputerName 512
-    & $CheckText 'Title' $Title 512 -Required
-    & $CheckText 'Verdict' $Verdict 4000
+    Assert-RunPackageText 'StateReason' $StateReason 4000
+    Assert-RunPackageText 'ProductVersion' $ProductVersion 512
+    Assert-RunPackageText 'Actor' $Actor 512
+    Assert-RunPackageText 'ComputerName' $ComputerName 512
+    Assert-RunPackageText 'Title' $Title 512 -Required
+    Assert-RunPackageText 'Verdict' $Verdict 4000
     if ($Ended.ToUniversalTime() -lt $Started.ToUniversalTime()) { throw 'Export-RunPackage - The run ends before it starts.' }
     if ($Ended.ToUniversalTime() -gt [DateTime]::UtcNow.AddMinutes(10)) { throw 'Export-RunPackage - The run ends in the future.' }
 
@@ -220,17 +177,17 @@ function Export-RunPackage {
     if ($StateReason) { $Manifest['stateReason'] = $StateReason }
     $Manifest['runMode'] = $RunMode
     if ($Page) {
-        & $CheckMembers 'Page' $Page 'Title', 'Summary', 'Icon', 'Group'
-        & $CheckText 'Page title' $Page['Title'] 60 -Required -SingleLine
-        & $CheckText 'Page summary' $Page['Summary'] 200 -Required -SingleLine
+        Assert-RunPackageMembers 'Page' $Page 'Title', 'Summary', 'Icon', 'Group'
+        Assert-RunPackageText 'Page title' $Page['Title'] 60 -Required -SingleLine
+        Assert-RunPackageText 'Page summary' $Page['Summary'] 200 -Required -SingleLine
         $Icons = 'shield', 'key', 'user', 'users', 'computer', 'server', 'domain', 'policy', 'update', 'certificate', 'events', 'password', 'cleanup', 'report'
         $Groups = 'Security', 'Directory', 'Directory hygiene', 'Infrastructure', 'Monitoring and events', 'Other'
         if ($Page['Icon'] -cnotin $Icons) { throw "Export-RunPackage - Page icon '$($Page['Icon'])' is not known. Use one of: $($Icons -join ', ')." }
         if ($Page['Group'] -cnotin $Groups) { throw "Export-RunPackage - Page group '$($Page['Group'])' is not known. Use one of: $($Groups -join ', ')." }
         $Manifest['page'] = [ordered] @{ title = [string] $Page['Title']; summary = [string] $Page['Summary']; icon = [string] $Page['Icon']; group = [string] $Page['Group'] }
     }
-    $Manifest['startedUtc'] = & $ToUtc $Started
-    $Manifest['endedUtc'] = & $ToUtc $Ended
+    $Manifest['startedUtc'] = ConvertTo-RunPackageUtc $Started
+    $Manifest['endedUtc'] = ConvertTo-RunPackageUtc $Ended
     if ($Actor) { $Manifest['actor'] = $Actor }
     if ($ComputerName) { $Manifest['host'] = $ComputerName }
     $Manifest['findings'] = 'findings.json'
@@ -238,49 +195,45 @@ function Export-RunPackage {
     # findings.json
     $Scopes = [string[]] @($Scope | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
     $Gaps = [string[]] @($Gap | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
-    & $CheckCount 'Scope' $Scopes.Count 1000
-    & $CheckCount 'Gap' $Gaps.Count 1000
-    & $CheckCount 'Figure' $Figure.Count 50
-    & $CheckCount 'Finding' $Finding.Count 500
-    foreach ($Value in $Scopes) { & $CheckText 'A scope' $Value 512 }
-    foreach ($Value in $Gaps) { & $CheckText 'A gap' $Value 4000 }
+    Assert-RunPackageCount 'Scope' $Scopes.Count 1000
+    Assert-RunPackageCount 'Gap' $Gaps.Count 1000
+    Assert-RunPackageCount 'Figure' $Figure.Count 50
+    Assert-RunPackageCount 'Finding' $Finding.Count 500
+    foreach ($Value in $Scopes) { Assert-RunPackageText 'A scope' $Value 512 }
+    foreach ($Value in $Gaps) { Assert-RunPackageText 'A gap' $Value 4000 }
 
     $UsedKeys = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
-    $FitsKind = {
-        param([string] $Kind, [decimal] $Number)
-        if ($Kind -ceq 'Percent') { $Number -ge 0 -and $Number -le 100 } else { $Number -ge 0 -and $Number -le 100000000000 -and $Number -eq [decimal]::Truncate($Number) }
-    }
     $Figures = [System.Collections.Generic.List[object]]::new()
     $FigureKinds = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
     foreach ($Item in $Figure) {
-        & $CheckMembers 'A figure' $Item 'Key', 'Label', 'Kind', 'Value'
+        Assert-RunPackageMembers 'A figure' $Item 'Key', 'Label', 'Kind', 'Value'
         $Key = [string] $Item.Key
         if ($Key -cnotmatch '\A[a-z0-9]+(-[a-z0-9]+)*\z' -or $Key.Length -gt 64) { throw "Export-RunPackage - Figure key '$Key' must have up to 64 lower-case letters, digits and single hyphens." }
         if (-not $UsedKeys.Add($Key)) { throw "Export-RunPackage - Figure '$Key' is listed twice." }
-        & $CheckText "The label of figure '$Key'" $Item.Label 512 -Required -SingleLine
+        Assert-RunPackageText "The label of figure '$Key'" $Item.Label 512 -Required -SingleLine
         if ($Item.Kind -cnotin 'Count', 'Percent', 'Age') { throw "Export-RunPackage - Figure '$Key' must be a Count, Percent or Age." }
         if ($null -eq $Item.Value) { throw "Export-RunPackage - Figure '$Key' has no value. Leave out a figure that is not known." }
         $Number = [decimal] $Item.Value
-        if (-not (& $FitsKind $Item.Kind $Number)) { throw "Export-RunPackage - Figure '$Key' has the value $Number, which does not fit $($Item.Kind)." }
+        if (-not (Test-RunPackageFigureValue $Item.Kind $Number)) { throw "Export-RunPackage - Figure '$Key' has the value $Number, which does not fit $($Item.Kind)." }
         $Figures.Add([ordered] @{ key = $Key; label = [string] $Item.Label; kind = [string] $Item.Kind; value = $(if ($Item.Kind -ceq 'Percent') { $Number } else { [long] $Number }) })
         $FigureKinds[$Key] = [string] $Item.Kind
     }
 
     $Points = [System.Collections.Generic.List[object]]::new()
     foreach ($Item in $History) {
-        & $CheckMembers 'A history point' $Item 'Ended', 'Values'
+        Assert-RunPackageMembers 'A history point' $Item 'Ended', 'Values'
         if ($Item.Ended -isnot [DateTime]) { throw 'Export-RunPackage - A history point has no Ended date.' }
-        if ($Item.Ended.ToUniversalTime() -ge $Started.ToUniversalTime()) { throw "Export-RunPackage - The history point $(& $ToUtc $Item.Ended) is not before this run." }
+        if ($Item.Ended.ToUniversalTime() -ge $Started.ToUniversalTime()) { throw "Export-RunPackage - The history point $(ConvertTo-RunPackageUtc $Item.Ended) is not before this run." }
         $Values = [ordered] @{}
         # PSBase, because a key named count or keys would hide the property of the dictionary.
         foreach ($Key in $Item.Values.PSBase.Keys) {
             if ($null -eq $Item.Values[$Key]) { continue }
             if (-not $FigureKinds.ContainsKey($Key)) { throw "Export-RunPackage - A history point has the value '$Key', which is not a figure of this run." }
             $Number = [decimal] $Item.Values[$Key]
-            if (-not (& $FitsKind $FigureKinds[$Key] $Number)) { throw "Export-RunPackage - A history point has the value $Number for figure '$Key', which does not fit $($FigureKinds[$Key])." }
+            if (-not (Test-RunPackageFigureValue $FigureKinds[$Key] $Number)) { throw "Export-RunPackage - A history point has the value $Number for figure '$Key', which does not fit $($FigureKinds[$Key])." }
             $Values[$Key] = if ($FigureKinds[$Key] -ceq 'Percent') { $Number } else { [long] $Number }
         }
-        if ($Values.PSBase.Count) { $Points.Add([ordered] @{ endedUtc = & $ToUtc $Item.Ended; values = $Values }) }
+        if ($Values.PSBase.Count) { $Points.Add([ordered] @{ endedUtc = ConvertTo-RunPackageUtc $Item.Ended; values = $Values }) }
     }
     $Points = @($Points | Sort-Object -Property { $_['endedUtc'] } | Select-Object -Last 400)
 
@@ -288,26 +241,26 @@ function Export-RunPackage {
     $ListedObjects = 0
     $Findings = [System.Collections.Generic.List[object]]::new()
     foreach ($Item in $Finding) {
-        & $CheckMembers 'A finding' $Item 'Id', 'Severity', 'Title', 'Detail', 'Fix', 'Area', 'ObjectCount', 'Objects'
+        Assert-RunPackageMembers 'A finding' $Item 'Id', 'Severity', 'Title', 'Detail', 'Fix', 'Area', 'ObjectCount', 'Objects'
         $Id = [string] $Item.Id
         if ($Id -cnotmatch '\A[a-z0-9][a-z0-9.-]{0,127}\z') { throw "Export-RunPackage - Finding ID '$Id' must have up to 128 lower-case letters, digits, dots and hyphens." }
         if (-not $UsedKeys.Add($Id)) { throw "Export-RunPackage - Finding '$Id' is listed twice." }
         if ($Item.Severity -cnotin 'Low', 'Medium', 'High', 'Critical') { throw "Export-RunPackage - Finding '$Id' must have the severity Low, Medium, High or Critical." }
-        & $CheckText "The title of finding '$Id'" $Item.Title 512 -Required
-        & $CheckText "The detail of finding '$Id'" $Item.Detail 4000
-        & $CheckText "The fix of finding '$Id'" $Item.Fix 4000
-        & $CheckText "The area of finding '$Id'" $Item.Area 512
+        Assert-RunPackageText "The title of finding '$Id'" $Item.Title 512 -Required
+        Assert-RunPackageText "The detail of finding '$Id'" $Item.Detail 4000
+        Assert-RunPackageText "The fix of finding '$Id'" $Item.Fix 4000
+        Assert-RunPackageText "The area of finding '$Id'" $Item.Area 512
         $Objects = [System.Collections.Generic.List[object]]::new()
         $ObjectCount = 0
         foreach ($Object in $Item.Objects) {
             if ($null -eq $Object) { continue }
             $ObjectCount++
             if ($ObjectCount -gt 10000) { continue }
-            & $CheckMembers "An object of finding '$Id'" $Object 'Name', 'Kind', 'ObjectGuid', 'Domain', 'Reason'
-            & $CheckText "The name of an object of finding '$Id'" $Object.Name 512 -Required
-            & $CheckText "The kind of an object of finding '$Id'" $Object.Kind 512 -Required
-            & $CheckText "The domain of an object of finding '$Id'" $Object.Domain 512
-            & $CheckText "The reason of an object of finding '$Id'" $Object.Reason 4000
+            Assert-RunPackageMembers "An object of finding '$Id'" $Object 'Name', 'Kind', 'ObjectGuid', 'Domain', 'Reason'
+            Assert-RunPackageText "The name of an object of finding '$Id'" $Object.Name 512 -Required
+            Assert-RunPackageText "The kind of an object of finding '$Id'" $Object.Kind 512 -Required
+            Assert-RunPackageText "The domain of an object of finding '$Id'" $Object.Domain 512
+            Assert-RunPackageText "The reason of an object of finding '$Id'" $Object.Reason 4000
             $Entry = [ordered] @{ name = [string] $Object.Name; kind = [string] $Object.Kind }
             if ($Object.ObjectGuid) { $Entry['objectGuid'] = ([guid] $Object.ObjectGuid).ToString('D') }
             if ($Object.Domain) { $Entry['domain'] = [string] $Object.Domain }
@@ -327,7 +280,7 @@ function Export-RunPackage {
         $Entry['objects'] = $Objects.ToArray()
         $Findings.Add($Entry)
     }
-    & $CheckCount 'The list of objects in all findings' $ListedObjects 100000
+    Assert-RunPackageCount 'The list of objects in all findings' $ListedObjects 100000
 
     $FindingsContent = [ordered] @{ schemaVersion = 2; title = $Title }
     if ($Verdict) { $FindingsContent['verdict'] = $Verdict }
@@ -337,7 +290,7 @@ function Export-RunPackage {
     $FindingsContent['findings'] = $Findings.ToArray()
     if ($Points.Count) { $FindingsContent['history'] = $Points }
 
-    & $CheckCount 'Dataset' $Dataset.Count 20
+    Assert-RunPackageCount 'Dataset' $Dataset.Count 20
 
     $Root = $PSCmdlet.GetUnresolvedProviderPathFromPSPath($Path)
     $Package = [System.IO.Path]::Combine($Root, "$ProviderId-$($RunId.ToString('D'))")
@@ -349,7 +302,7 @@ function Export-RunPackage {
     try {
         $null = [System.IO.Directory]::CreateDirectory([System.IO.Path]::Combine($Staging, 'data'))
         $FileNames = [System.Collections.Generic.List[string]]::new()
-        & $WriteJson 'findings.json' $FindingsContent
+        Write-RunPackageJson 'findings.json' $FindingsContent -Staging $Staging -BareHash $BareHash -BareHashText $BareHashText -Utf8 $Utf8
         if ([System.IO.FileInfo]::new([System.IO.Path]::Combine($Staging, 'findings.json')).Length -gt 32MB) { throw 'Export-RunPackage - findings.json is larger than 32 MB.' }
         $FileNames.Add('findings.json')
 
@@ -357,34 +310,34 @@ function Export-RunPackage {
         $TotalRows = 0
         $Datasets = [System.Collections.Generic.List[object]]::new()
         foreach ($Table in $Dataset) {
-            & $CheckMembers 'A dataset' $Table 'Key', 'Title', 'Description', 'ObjectKind', 'Filters', 'Columns', 'Rows'
+            Assert-RunPackageMembers 'A dataset' $Table 'Key', 'Title', 'Description', 'ObjectKind', 'Filters', 'Columns', 'Rows'
             $Key = [string] $Table.Key
             if ($Key -cnotmatch '\A[a-z0-9]+(-[a-z0-9]+)*\z' -or $Key.Length -gt 64) { throw "Export-RunPackage - Dataset key '$Key' must have up to 64 lower-case letters, digits and single hyphens." }
             if (-not $UsedKeys.Add($Key)) { throw "Export-RunPackage - Dataset '$Key' is listed twice." }
-            & $CheckText "The title of dataset '$Key'" $Table.Title 512 -Required
-            & $CheckText "The description of dataset '$Key'" $Table.Description 4000
+            Assert-RunPackageText "The title of dataset '$Key'" $Table.Title 512 -Required
+            Assert-RunPackageText "The description of dataset '$Key'" $Table.Description 4000
             if ($Table.ObjectKind -and $Table.ObjectKind -cnotin 'user', 'computer', 'group') { throw "Export-RunPackage - The object kind of dataset '$Key' must be user, computer or group." }
 
             $Types = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
             $Columns = [System.Collections.Generic.List[object]]::new()
             foreach ($Column in $Table.Columns) {
-                & $CheckMembers "A column of dataset '$Key'" $Column 'Key', 'Label', 'Type', 'Tones'
+                Assert-RunPackageMembers "A column of dataset '$Key'" $Column 'Key', 'Label', 'Type', 'Tones'
                 $Name = [string] $Column.Key
                 if ($Name -cnotmatch '\A[a-z][A-Za-z0-9]{0,63}\z') { throw "Export-RunPackage - Column key '$Name' of dataset '$Key' must be camelCase with up to 64 letters and digits." }
                 # Keys that differ only in case would overwrite each other in a row.
                 if ($Name -in $Types.PSBase.Keys) { throw "Export-RunPackage - Column '$Name' of dataset '$Key' is listed twice." }
-                & $CheckText "The label of column '$Name' of dataset '$Key'" $Column.Label 512 -Required
+                Assert-RunPackageText "The label of column '$Name' of dataset '$Key'" $Column.Label 512 -Required
                 if ($Column.Type -cnotin 'Text', 'Number', 'Boolean', 'DateTime') { throw "Export-RunPackage - Column '$Name' of dataset '$Key' must be Text, Number, Boolean or DateTime." }
                 $Types[$Name] = [string] $Column.Type
                 $ColumnEntry = [ordered] @{ key = $Name; label = [string] $Column.Label; type = [string] $Column.Type }
                 if ($Column.Tones) {
                     if ($Column.Type -cne 'Text') { throw "Export-RunPackage - Column '$Name' of dataset '$Key' has tones, but only a Text column can have them." }
                     if ($Column.Tones -isnot [System.Collections.IDictionary]) { throw "Export-RunPackage - The tones of column '$Name' of dataset '$Key' must be a dictionary of values and tones." }
-                    & $CheckCount "The tones of column '$Name' of dataset '$Key'" $Column.Tones.PSBase.Count 20
+                    Assert-RunPackageCount "The tones of column '$Name' of dataset '$Key'" $Column.Tones.PSBase.Count 20
                     # Values are exact, so Failed and failed can both have a tone.
                     $Tones = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
                     foreach ($Tone in $Column.Tones.GetEnumerator()) {
-                        & $CheckText "A value with a tone in column '$Name' of dataset '$Key'" ([string] $Tone.Key) 4000 -Required
+                        Assert-RunPackageText "A value with a tone in column '$Name' of dataset '$Key'" ([string] $Tone.Key) 4000 -Required
                         if ($Tone.Value -cnotin 'Success', 'Warning', 'Danger', 'Info') { throw "Export-RunPackage - The tone '$($Tone.Value)' in column '$Name' of dataset '$Key' must be Success, Warning, Danger or Info." }
                         $Tones.Add([string] $Tone.Key, [string] $Tone.Value)
                     }
@@ -393,7 +346,7 @@ function Export-RunPackage {
                 $Columns.Add($ColumnEntry)
             }
             if ($Columns.Count -eq 0) { throw "Export-RunPackage - Dataset '$Key' has no columns." }
-            & $CheckCount "The columns of dataset '$Key'" $Columns.Count 60
+            Assert-RunPackageCount "The columns of dataset '$Key'" $Columns.Count 60
             $Filters = [System.Collections.Generic.List[string]]::new()
             foreach ($Filter in $Table.Filters) {
                 if ([string]::IsNullOrEmpty($Filter)) { continue }
@@ -403,26 +356,21 @@ function Export-RunPackage {
                 if ($Filters.Contains([string] $Filter)) { throw "Export-RunPackage - Dataset '$Key' has the filter '$Filter' twice." }
                 $Filters.Add([string] $Filter)
             }
-            & $CheckCount "The filters of dataset '$Key'" $Filters.Count 12
+            Assert-RunPackageCount "The filters of dataset '$Key'" $Filters.Count 12
 
             $FileName = "data/$Key.json"
             $RowCount = 0
             $Chunk = [System.Collections.Generic.List[object]]::new(1000)
+            $ChunkParameters = @{
+                Chunk         = $Chunk
+                Key           = $Key
+                BareHash      = $BareHash
+                BareHashText  = $BareHashText
+                MaximumBytes  = $MaximumBytes
+                MaximumSizeMB = $MaximumSizeMB
+            }
             $Writer = [System.IO.StreamWriter]::new([System.IO.Path]::Combine($Staging, 'data', "$Key.json"), $false, $Utf8)
             try {
-                $WriteChunk = {
-                    $Json = ConvertTo-Json -InputObject $Chunk.ToArray() -Depth 2 -Compress
-                    if ($BareHash.IsMatch($Json)) {
-                        $Names = foreach ($Checked in $Chunk) {
-                            foreach ($CheckedName in $Checked.PSBase.Keys) { if ($BareHash.IsMatch([string] $Checked[$CheckedName])) { $CheckedName } }
-                        }
-                        throw "Export-RunPackage - Dataset '$Key' contains $BareHashText. Columns: $(($Names | Select-Object -Unique) -join ', ')."
-                    }
-                    if ($RowCount -gt $Chunk.Count) { $Writer.Write(',') }
-                    $Writer.Write($Json.Substring(1, $Json.Length - 2))
-                    $Chunk.Clear()
-                    if ($Writer.BaseStream.Length -gt $MaximumBytes) { throw "Export-RunPackage - Dataset '$Key' alone is larger than the limit of $MaximumSizeMB MB." }
-                }
                 $Writer.Write('{"schemaVersion":2,"rows":[')
                 foreach ($Row in $Table.Rows) {
                     if ($null -eq $Row) { continue }
@@ -472,9 +420,9 @@ function Export-RunPackage {
                         }
                     }
                     $Chunk.Add($Values)
-                    if ($Chunk.Count -ge 1000) { . $WriteChunk }
+                    if ($Chunk.Count -ge 1000) { Write-RunPackageChunk @ChunkParameters -Writer $Writer -RowCount $RowCount }
                 }
-                if ($Chunk.Count -gt 0) { . $WriteChunk }
+                if ($Chunk.Count -gt 0) { Write-RunPackageChunk @ChunkParameters -Writer $Writer -RowCount $RowCount }
                 $Writer.Write(']}')
             } finally {
                 $Writer.Dispose()
@@ -509,14 +457,14 @@ function Export-RunPackage {
             $FilePath = [System.IO.Path]::Combine($Staging, $FileName.Replace('/', [string] [System.IO.Path]::DirectorySeparatorChar))
             $Size = [System.IO.FileInfo]::new($FilePath).Length
             $TotalBytes += $Size
-            $Files.Add([ordered] @{ path = $FileName; size = $Size; sha256 = (& $GetSha256 $FilePath) })
+            $Files.Add([ordered] @{ path = $FileName; size = $Size; sha256 = (Get-RunPackageFileHash $FilePath) })
         }
         $Manifest['datasets'] = $Datasets.ToArray()
         $Manifest['files'] = $Files.ToArray()
-        & $WriteJson 'package.json' $Manifest
+        Write-RunPackageJson 'package.json' $Manifest -Staging $Staging -BareHash $BareHash -BareHashText $BareHashText -Utf8 $Utf8
         $ManifestPath = [System.IO.Path]::Combine($Staging, 'package.json')
         $HashPath = [System.IO.Path]::Combine($Staging, 'package.sha256')
-        [System.IO.File]::WriteAllText($HashPath, (& $GetSha256 $ManifestPath), $Utf8)
+        [System.IO.File]::WriteAllText($HashPath, (Get-RunPackageFileHash $ManifestPath), $Utf8)
         $TotalBytes += [System.IO.FileInfo]::new($ManifestPath).Length + [System.IO.FileInfo]::new($HashPath).Length
         if ($TotalBytes -gt $MaximumBytes) { throw "Export-RunPackage - The package has $([Math]::Ceiling($TotalBytes / 1MB)) MB. The limit is $MaximumSizeMB MB." }
 
