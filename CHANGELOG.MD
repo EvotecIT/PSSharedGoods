@@ -1,4 +1,4 @@
-﻿#### Unreleased
+﻿#### 0.0.315 - 2026.12.29
 ##### What's new
 - Added `Export-RunPackage` to save the data of a finished run (tables, figures, findings and gaps) as a version 2 run package that TestimoX Service can import
 
