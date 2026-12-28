@@ -64,6 +64,7 @@
             $Item.Length | Should -Be $File.size
             (Get-FileHash -LiteralPath $Item.FullName -Algorithm SHA256).Hash | Should -Be $File.sha256
         }
+        $Result.SizeBytes | Should -Be (Get-ChildItem -LiteralPath $Result.Path -Recurse -File | Measure-Object -Property Length -Sum).Sum
         [System.IO.File]::ReadAllText((Join-Path $Result.Path 'package.sha256')) | Should -Be (Get-FileHash -LiteralPath (Join-Path $Result.Path 'package.json') -Algorithm SHA256).Hash
     }
 
@@ -84,6 +85,16 @@
         $Findings.gaps[0] | Should -Match 'emea.contoso.com'
         # Oldest first, whatever the order they were given in.
         $Findings.history.values.'to-disable' | Should -Be @(9, 5)
+    }
+
+    It 'accepts keys named like properties of a dictionary' {
+        $Result = Export-RunPackage @Run -Figure @{ Key = 'count'; Label = 'Count'; Kind = 'Count'; Value = 1 }, @{ Key = 'keys'; Label = 'Keys'; Kind = 'Count'; Value = 1 } -History @{
+            Ended = $Started.AddDays(-7); Values = @{ count = 0; keys = 3 }
+        }
+
+        $Point = @((Read-PackageFile $Result.Path 'findings.json').history)[0]
+        $Point.values.count | Should -Be 0
+        $Point.values.keys | Should -Be 3
     }
 
     It 'lists the first 10,000 objects of a finding and counts all of them' {

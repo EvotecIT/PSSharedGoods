@@ -164,7 +164,7 @@ function Export-RunPackage {
     }
     $CheckMembers = {
         param([string] $What, [object] $Item, [string[]] $Allowed)
-        $Names = if ($Item -is [System.Collections.IDictionary]) { $Item.Keys } else { $Item.PSObject.Properties.Name }
+        $Names = if ($Item -is [System.Collections.IDictionary]) { $Item.PSBase.Keys } else { $Item.PSObject.Properties.Name }
         foreach ($Name in $Names) {
             if ($Name -notin $Allowed) { throw "Export-RunPackage - $What has an unknown member '$Name'. Known members: $($Allowed -join ', ')." }
         }
@@ -268,14 +268,15 @@ function Export-RunPackage {
         if ($Item.Ended -isnot [DateTime]) { throw 'Export-RunPackage - A history point has no Ended date.' }
         if ($Item.Ended.ToUniversalTime() -ge $Started.ToUniversalTime()) { throw "Export-RunPackage - The history point $(& $ToUtc $Item.Ended) is not before this run." }
         $Values = [ordered] @{}
-        foreach ($Key in $Item.Values.Keys) {
+        # PSBase, because a key named count or keys would hide the property of the dictionary.
+        foreach ($Key in $Item.Values.PSBase.Keys) {
             if ($null -eq $Item.Values[$Key]) { continue }
             if (-not $FigureKinds.ContainsKey($Key)) { throw "Export-RunPackage - A history point has the value '$Key', which is not a figure of this run." }
             $Number = [decimal] $Item.Values[$Key]
             if (-not (& $FitsKind $FigureKinds[$Key] $Number)) { throw "Export-RunPackage - A history point has the value $Number for figure '$Key', which does not fit $($FigureKinds[$Key])." }
             $Values[$Key] = if ($FigureKinds[$Key] -ceq 'Percent') { $Number } else { [long] $Number }
         }
-        if ($Values.Count) { $Points.Add([ordered] @{ endedUtc = & $ToUtc $Item.Ended; values = $Values }) }
+        if ($Values.PSBase.Count) { $Points.Add([ordered] @{ endedUtc = & $ToUtc $Item.Ended; values = $Values }) }
     }
     $Points = @($Points | Sort-Object -Property { $_['endedUtc'] } | Select-Object -Last 400)
 
@@ -384,7 +385,7 @@ function Export-RunPackage {
                     $Json = ConvertTo-Json -InputObject $Chunk.ToArray() -Depth 2 -Compress
                     if ($BareHash.IsMatch($Json)) {
                         $Names = foreach ($Checked in $Chunk) {
-                            foreach ($CheckedName in $Checked.Keys) { if ($BareHash.IsMatch([string] $Checked[$CheckedName])) { $CheckedName } }
+                            foreach ($CheckedName in $Checked.PSBase.Keys) { if ($BareHash.IsMatch([string] $Checked[$CheckedName])) { $CheckedName } }
                         }
                         throw "Export-RunPackage - Dataset '$Key' contains $BareHashText. Columns: $(($Names | Select-Object -Unique) -join ', ')."
                     }
@@ -484,8 +485,9 @@ function Export-RunPackage {
         $Manifest['files'] = $Files.ToArray()
         & $WriteJson 'package.json' $Manifest
         $ManifestPath = [System.IO.Path]::Combine($Staging, 'package.json')
-        [System.IO.File]::WriteAllText([System.IO.Path]::Combine($Staging, 'package.sha256'), (& $GetSha256 $ManifestPath), $Utf8)
-        $TotalBytes += [System.IO.FileInfo]::new($ManifestPath).Length
+        $HashPath = [System.IO.Path]::Combine($Staging, 'package.sha256')
+        [System.IO.File]::WriteAllText($HashPath, (& $GetSha256 $ManifestPath), $Utf8)
+        $TotalBytes += [System.IO.FileInfo]::new($ManifestPath).Length + [System.IO.FileInfo]::new($HashPath).Length
         if ($TotalBytes -gt $MaximumBytes) { throw "Export-RunPackage - The package has $([Math]::Ceiling($TotalBytes / 1MB)) MB. The limit is $MaximumSizeMB MB." }
 
         # A virus scanner can hold a new file for a moment, which blocks the rename of its folder.
