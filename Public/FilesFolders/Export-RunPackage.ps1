@@ -371,7 +371,8 @@ function Export-RunPackage {
                 & $CheckMembers "A column of dataset '$Key'" $Column 'Key', 'Label', 'Type', 'Tones'
                 $Name = [string] $Column.Key
                 if ($Name -cnotmatch '\A[a-z][A-Za-z0-9]{0,63}\z') { throw "Export-RunPackage - Column key '$Name' of dataset '$Key' must be camelCase with up to 64 letters and digits." }
-                if ($Types.ContainsKey($Name)) { throw "Export-RunPackage - Column '$Name' of dataset '$Key' is listed twice." }
+                # Keys that differ only in case would overwrite each other in a row.
+                if ($Name -in $Types.PSBase.Keys) { throw "Export-RunPackage - Column '$Name' of dataset '$Key' is listed twice." }
                 & $CheckText "The label of column '$Name' of dataset '$Key'" $Column.Label 512 -Required
                 if ($Column.Type -cnotin 'Text', 'Number', 'Boolean', 'DateTime') { throw "Export-RunPackage - Column '$Name' of dataset '$Key' must be Text, Number, Boolean or DateTime." }
                 $Types[$Name] = [string] $Column.Type
