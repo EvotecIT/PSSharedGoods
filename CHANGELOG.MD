@@ -1,4 +1,8 @@
-﻿#### 0.0.310 - 2025.07.07
+﻿#### Unreleased
+##### What's new
+- Added `Export-RunPackage` to save the data of a finished run (tables, figures, findings and gaps) as a version 2 run package that TestimoX Service can import
+
+#### 0.0.310 - 2025.07.07
 ##### What's new
 - Added `Get-FolderEncoding` to get folder encoding
 - Added `Convert-FolderEncoding` to convert folder encoding
