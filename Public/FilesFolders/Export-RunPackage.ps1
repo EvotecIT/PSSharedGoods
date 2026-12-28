@@ -79,11 +79,15 @@ function Export-RunPackage {
     numbers. The keys must be figures of this run. Points are written oldest first, and only the newest 400 are kept.
 
     .PARAMETER Dataset
-    The tables. Each has Key, Title, Columns, Rows and optionally Description and ObjectKind ('user', 'computer' or
-    'group', when each row is that kind of Active Directory object). Each column has Key, Label and Type
-    (Text, Number, Boolean or DateTime), and their order is the display order. Rows are dictionaries or objects whose
-    members are column keys. Members without a value are left out. DateTime values are written in UTC, and a list in a
-    Text column is joined with '; '.
+    The tables, and the first one opens. Each has Key, Title, Columns, Rows and optionally:
+    - Description
+    - ObjectKind: 'user', 'computer' or 'group', when each row is that kind of Active Directory object
+    - Filters: up to 12 keys of Text or Boolean columns to offer as one-click filters, most useful first. A Text column
+      gives one filter for each of its 8 most common values, so choose columns with a few different values.
+    Each column has Key, Label and Type (Text, Number, Boolean or DateTime), and their order is the display order. A Text
+    column can have Tones, a dictionary with up to 20 exact values and how each one reads: Success, Warning, Danger or Info.
+    Rows are dictionaries or objects whose members are column keys. Members without a value are left out. DateTime values
+    are written in UTC, and a list in a Text column is joined with '; '. Rows show in the order given.
 
     .PARAMETER ReportPath
     A finished HTML report that needs no other file. It is copied to the package. Optional.
@@ -353,7 +357,7 @@ function Export-RunPackage {
         $TotalRows = 0
         $Datasets = [System.Collections.Generic.List[object]]::new()
         foreach ($Table in $Dataset) {
-            & $CheckMembers 'A dataset' $Table 'Key', 'Title', 'Description', 'ObjectKind', 'Columns', 'Rows'
+            & $CheckMembers 'A dataset' $Table 'Key', 'Title', 'Description', 'ObjectKind', 'Filters', 'Columns', 'Rows'
             $Key = [string] $Table.Key
             if ($Key -cnotmatch '\A[a-z0-9]+(-[a-z0-9]+)*\z' -or $Key.Length -gt 64) { throw "Export-RunPackage - Dataset key '$Key' must have up to 64 lower-case letters, digits and single hyphens." }
             if (-not $UsedKeys.Add($Key)) { throw "Export-RunPackage - Dataset '$Key' is listed twice." }
@@ -364,17 +368,41 @@ function Export-RunPackage {
             $Types = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
             $Columns = [System.Collections.Generic.List[object]]::new()
             foreach ($Column in $Table.Columns) {
-                & $CheckMembers "A column of dataset '$Key'" $Column 'Key', 'Label', 'Type'
+                & $CheckMembers "A column of dataset '$Key'" $Column 'Key', 'Label', 'Type', 'Tones'
                 $Name = [string] $Column.Key
                 if ($Name -cnotmatch '\A[a-z][A-Za-z0-9]{0,63}\z') { throw "Export-RunPackage - Column key '$Name' of dataset '$Key' must be camelCase with up to 64 letters and digits." }
                 if ($Types.ContainsKey($Name)) { throw "Export-RunPackage - Column '$Name' of dataset '$Key' is listed twice." }
                 & $CheckText "The label of column '$Name' of dataset '$Key'" $Column.Label 512 -Required
                 if ($Column.Type -cnotin 'Text', 'Number', 'Boolean', 'DateTime') { throw "Export-RunPackage - Column '$Name' of dataset '$Key' must be Text, Number, Boolean or DateTime." }
                 $Types[$Name] = [string] $Column.Type
-                $Columns.Add([ordered] @{ key = $Name; label = [string] $Column.Label; type = [string] $Column.Type })
+                $ColumnEntry = [ordered] @{ key = $Name; label = [string] $Column.Label; type = [string] $Column.Type }
+                if ($Column.Tones) {
+                    if ($Column.Type -cne 'Text') { throw "Export-RunPackage - Column '$Name' of dataset '$Key' has tones, but only a Text column can have them." }
+                    if ($Column.Tones -isnot [System.Collections.IDictionary]) { throw "Export-RunPackage - The tones of column '$Name' of dataset '$Key' must be a dictionary of values and tones." }
+                    & $CheckCount "The tones of column '$Name' of dataset '$Key'" $Column.Tones.PSBase.Count 20
+                    # Values are exact, so Failed and failed can both have a tone.
+                    $Tones = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
+                    foreach ($Tone in $Column.Tones.GetEnumerator()) {
+                        & $CheckText "A value with a tone in column '$Name' of dataset '$Key'" ([string] $Tone.Key) 4000 -Required
+                        if ($Tone.Value -cnotin 'Success', 'Warning', 'Danger', 'Info') { throw "Export-RunPackage - The tone '$($Tone.Value)' in column '$Name' of dataset '$Key' must be Success, Warning, Danger or Info." }
+                        $Tones.Add([string] $Tone.Key, [string] $Tone.Value)
+                    }
+                    if ($Tones.PSBase.Count) { $ColumnEntry['tones'] = $Tones }
+                }
+                $Columns.Add($ColumnEntry)
             }
             if ($Columns.Count -eq 0) { throw "Export-RunPackage - Dataset '$Key' has no columns." }
             & $CheckCount "The columns of dataset '$Key'" $Columns.Count 60
+            $Filters = [System.Collections.Generic.List[string]]::new()
+            foreach ($Filter in $Table.Filters) {
+                if ([string]::IsNullOrEmpty($Filter)) { continue }
+                $Type = $null
+                if (-not $Types.TryGetValue([string] $Filter, [ref] $Type)) { throw "Export-RunPackage - Dataset '$Key' has the filter '$Filter', which is not a column." }
+                if ($Type -cnotin 'Text', 'Boolean') { throw "Export-RunPackage - Dataset '$Key' has the filter '$Filter', which is a $Type column. Only Text and Boolean columns can be filters." }
+                if ($Filters.Contains([string] $Filter)) { throw "Export-RunPackage - Dataset '$Key' has the filter '$Filter' twice." }
+                $Filters.Add([string] $Filter)
+            }
+            & $CheckCount "The filters of dataset '$Key'" $Filters.Count 12
 
             $FileName = "data/$Key.json"
             $RowCount = 0
@@ -455,6 +483,7 @@ function Export-RunPackage {
             $Entry = [ordered] @{ key = $Key; title = [string] $Table.Title }
             if ($Table.Description) { $Entry['description'] = [string] $Table.Description }
             if ($Table.ObjectKind) { $Entry['objectKind'] = [string] $Table.ObjectKind }
+            if ($Filters.Count) { $Entry['filters'] = $Filters.ToArray() }
             $Entry['file'] = $FileName
             $Entry['rowCount'] = $RowCount
             $Entry['columns'] = $Columns.ToArray()

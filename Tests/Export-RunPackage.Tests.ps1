@@ -97,6 +97,20 @@
         $Point.values.keys | Should -Be 3
     }
 
+    It 'writes filters and tones, also when a filter column has many values' {
+        $Result = Export-RunPackage @Run -Dataset @{
+            Key = 'actions'; Title = 'Actions'; Filters = 'result', 'enabled'
+            Columns = @{ Key = 'result'; Label = 'Result'; Type = 'Text'; Tones = [ordered] @{ Failed = 'Danger'; Completed = 'Success' } }, @{ Key = 'enabled'; Label = 'Enabled'; Type = 'Boolean' }
+            Rows = @(1..30 | ForEach-Object { @{ result = "Result $_"; enabled = $true } })
+        }
+
+        $Table = (Read-PackageFile $Result.Path 'package.json').datasets[0]
+        $Table.filters | Should -Be @('result', 'enabled')
+        $Table.columns[0].tones.Failed | Should -BeExactly 'Danger'
+        $Table.columns[0].tones.Completed | Should -BeExactly 'Success'
+        $Table.columns[1].PSObject.Properties.Name | Should -Not -Contain 'tones'
+    }
+
     It 'lists the first 10,000 objects of a finding and counts all of them' {
         $Objects = for ($Number = 1; $Number -le 10001; $Number++) { @{ Name = "PC$Number"; Kind = 'computer' } }
 
@@ -113,6 +127,10 @@
         @{ Case = 'a member that is not a column'; Message = "*'secret'*not a column*"; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Columns = @{ Key = 'name'; Label = 'Name'; Type = 'Text' }; Rows = @{ name = 'PC1'; secret = 'x' } } } }
         @{ Case = 'a text in a number column'; Message = '*is a Number*'; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Columns = @{ Key = 'days'; Label = 'Days'; Type = 'Number' }; Rows = @{ days = 'N/A' } } } }
         @{ Case = 'a text that is too long'; Message = '*4001 characters*'; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Columns = @{ Key = 'name'; Label = 'Name'; Type = 'Text' }; Rows = @{ name = 'x' * 4001 } } } }
+        @{ Case = 'a filter that is not a column'; Message = "*filter 'state'*not a column*"; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Filters = 'state'; Columns = @{ Key = 'name'; Label = 'Name'; Type = 'Text' } } } }
+        @{ Case = 'a filter on a number'; Message = '*Only Text and Boolean*'; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Filters = 'days'; Columns = @{ Key = 'days'; Label = 'Days'; Type = 'Number' } } } }
+        @{ Case = 'an unknown tone'; Message = "*tone 'Red'*"; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Columns = @{ Key = 'name'; Label = 'Name'; Type = 'Text'; Tones = @{ PC1 = 'Red' } } } } }
+        @{ Case = 'tones on a number'; Message = '*only a Text column*'; Extra = @{ Dataset = @{ Key = 'computers'; Title = 'Computers'; Columns = @{ Key = 'days'; Label = 'Days'; Type = 'Number'; Tones = @{ '1' = 'Info' } } } } }
         @{ Case = 'a package above the size limit'; Message = '*limit*1 MB*'; Extra = @{ MaximumSizeMB = 1; Dataset = @{ Key = 'computers'; Title = 'Computers'; Columns = @{ Key = 'name'; Label = 'Name'; Type = 'Text' }; Rows = @(1..400 | ForEach-Object { @{ name = 'x' * 3000 } }) } } }
         @{ Case = 'an earlier run with an unknown figure'; Message = "*'moved'*not a figure*"; Extra = @{ History = @{ Ended = [DateTime]::UtcNow.AddDays(-9); Values = @{ moved = 1 } } } }
         @{ Case = 'an earlier run that is not earlier'; Message = '*not before this run*'; Extra = @{ History = @{ Ended = [DateTime]::UtcNow; Values = @{} } } }
